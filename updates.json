@@ -56,6 +56,17 @@
               "strict_max_version": "10.9.9"
             }
           }
+        },
+        {
+          "version": "0.8.1",
+          "update_link": "https://github.com/williamslay/Zotero-FigureGuard/releases/download/v0.8.1/zotero-figure-guard-0.8.1.xpi",
+          "update_hash": "sha256:5bf74386ffe516ed0584eff260873e5ee40b39743ada91f9f465023e73659808",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "6.999",
+              "strict_max_version": "10.9.9"
+            }
+          }
         }
       ]
     }
