@@ -215,6 +215,8 @@ function splitByGap(bucket, gapUnits, gapFloor) {
   const segments = [];
   let segment = [bucket[0]];
   let right = bucket[0].rect[2];
+  const rowLeft = bucket[0].x;
+  const rowRight = Math.max(...bucket.map((run) => run.rect[2]));
   for (let i = 1; i < bucket.length; i++) {
     const part = bucket[i];
     const size = median(segment.map((run) => run.fontSize)) || part.fontSize;
@@ -233,7 +235,30 @@ function splitByGap(bucket, gapUnits, gapFloor) {
       lookaheadText = joinSegmentText(lookahead);
     }
     const startsSecondCaption = segmentIsCaption && gap > size * 1.8 && CAPTION_RE.test(lookaheadText);
-    if (gap > threshold || startsSecondCaption) {
+    // A smaller caption can sit beside body text with a narrow gutter and a
+    // slightly higher baseline. Require a central gap and both font and
+    // baseline evidence; ordinary column spacing remains unchanged.
+    const rowWidth = rowRight - rowLeft;
+    const gapCenter = (right + part.rect[0]) / 2;
+    const centralGap = Math.abs(gapCenter - rowLeft - rowWidth / 2) <= rowWidth * 0.1;
+    const smallerCaption =
+      size > 0 && part.fontSize >= size * 0.75 && part.fontSize <= size * 0.9 &&
+      Math.abs(part.rect[1] - segment[0].rect[1]) >= 0.5 &&
+      Math.abs(part.rect[1] - segment[0].rect[1]) <= 1.2;
+    let startsBodyAdjacentCaption = false;
+    if (!segmentIsCaption && gap > Math.max(size, gapFloor) && centralGap && smallerCaption) {
+      const lookahead = [part];
+      let prevRight = part.rect[2];
+      for (let k = i + 1; k < Math.min(bucket.length, i + 4); k++) {
+        if (bucket[k].rect[0] - prevRight > Math.max(size, gapFloor)) break;
+        lookahead.push(bucket[k]);
+        prevRight = Math.max(prevRight, bucket[k].rect[2]);
+      }
+      const rightText = joinSegmentText(lookahead);
+      const match = CAPTION_RE.exec(rightText);
+      startsBodyAdjacentCaption = Boolean(match && hasCaptionDescription(rightText, match));
+    }
+    if (gap > threshold || startsSecondCaption || startsBodyAdjacentCaption) {
       segments.push(segment);
       segment = [part];
       right = part.rect[2];
@@ -275,7 +300,14 @@ export function collectCaptions(lines, options = {}) {
     const rawAfter = line.text.slice(match[0].length);
     const afterTrimmed = rawAfter.trim();
 
-    if (RANGE_OR_SUBREF_AFTER_RE.test(afterTrimmed)) continue;
+    if (RANGE_OR_SUBREF_AFTER_RE.test(afterTrimmed)) {
+      // Strict punctuation followed by a single-letter panel marker and a
+      // title is a caption, not a numeric or multi-token subfigure reference.
+      const subfigureCaption = isStrict &&
+        /^\([a-z]\)\s+(?=[A-Z])/i.test(afterTrimmed) &&
+        hasCaptionDescription(line.text, match, true);
+      if (!subfigureCaption) continue;
+    }
     if (isWrappedBodyContinuation(line, list)) continue;
     if (isIndentedParagraphLine(line, list)) continue;
 
@@ -343,6 +375,14 @@ function normalizeCaptionLabel(prefix) {
   return String(prefix ?? "")
     .trim()
     .replace(/\s+([.:)])/g, "$1");
+}
+
+function hasCaptionDescription(text, match, allowSubfigure = false) {
+  let after = String(text ?? "").slice(match[0].length).trim();
+  if (allowSubfigure) after = after.replace(/^\([a-z]\)\s+/i, "");
+  return /^[A-Z]/.test(after) &&
+    !PROSE_AFTER_NUMBER_RE.test(after) &&
+    !RANGE_OR_SUBREF_AFTER_RE.test(after);
 }
 
 function countWords(text) {

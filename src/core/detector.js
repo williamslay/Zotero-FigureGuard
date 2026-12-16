@@ -313,6 +313,21 @@ export function detectFigureRegions(input) {
     pageRect,
     options,
   );
+  const sequentialGridRecovered = recoverSequentialPanelGrids({
+    merged,
+    unabsorbed,
+    evaluated,
+    captions,
+    textLayout,
+    pageRect,
+    options,
+  });
+  if (sequentialGridRecovered.size > 0) {
+    for (let i = rejected.length - 1; i >= 0; i--) {
+      if (sequentialGridRecovered.has(rejected[i].index)) rejected.splice(i, 1);
+    }
+  }
+  expandRepeatedPanelLabels(merged, textLayout, options);
   let textExpansion = expandRegionsWithLabels4Way(merged, textLayout, pageRect, options);
   const {
     linkedCount: proposalLinks,
@@ -433,6 +448,115 @@ function isThinRuleRect(rect) {
   return minS <= 4 && (maxS >= 6 || maxS / Math.max(0.1, minS) >= 4);
 }
 
+/**
+ * Remove a duplicated full-cluster path box that only intrudes into its caption.
+ * Some PDF producers emit the same painted backdrop twice. Its path bbox can
+ * cross the caption row although every visible artwork member stays below it.
+ * Crop only that lower tail; keep the cluster's other borders unchanged.
+ */
+function trimCaptionBackdropTails(boxes, captions, pageRect, options) {
+  if (!captions.length) return boxes;
+  for (const box of boxes) {
+    if (!box.members || box.members.length < 3) continue;
+    for (const caption of captions) {
+      const row = caption?.rect;
+      if (!Array.isArray(row)) continue;
+      if (!linkCaption(caption, box.rect, options, pageRect)) continue;
+      const overlapX = Math.min(box.rect[2], row[2]) - Math.max(box.rect[0], row[0]);
+      if (overlapX < options.minCaptionOverlapRatio * Math.min(rectWidth(box.rect), rectWidth(row))) continue;
+      const intrusion = row[3] - box.rect[1];
+      if (intrusion < 2 || intrusion > options.maxCaptionOverlapPt) continue;
+      if (box.rect[3] - row[3] < options.minSidePt) continue;
+      const duplicates = box.members.filter((member) => rectsNearlyEqual(member, box.rect));
+      if (duplicates.length < 2) continue;
+      const remaining = box.members.filter((member) => !rectsOverlap(member, row));
+      if (remaining.length < 2) continue;
+      const remainingBottom = Math.min(...remaining.map((member) => member[1]));
+      if (remainingBottom <= row[3]) continue;
+      const remainingRect = remaining.reduce((acc, member) => unionRect(acc, member), [...remaining[0]]);
+      if (
+        Math.min(rectWidth(remainingRect), rectHeight(remainingRect)) < options.minSidePt ||
+        areaRatioOf(remainingRect, pageRect) < options.minAreaRatio
+      ) continue;
+      box.rect[1] = remainingBottom;
+      box.members = remaining;
+      box.mergedCount = Math.max(1, box.mergedCount - duplicates.length);
+      box.trimmedCaptionBackdrop = true;
+      break;
+    }
+  }
+  return boxes;
+}
+
+function rectsNearlyEqual(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.every((value, index) => Math.abs(value - b[index]) < 0.01);
+}
+
+function rectsOverlap(a, b) {
+  return Boolean(intersectRects(a, b));
+}
+
+function rectGap(a, b) {
+  const dx = Math.max(a[0] - b[2], b[0] - a[2], 0);
+  const dy = Math.max(a[1] - b[3], b[1] - a[3], 0);
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * Recover repeated short row labels beside a mixed image/vector figure.
+ * Generic label expansion spends its side budget on small numeric labels first.
+ * The repeated row labels then sit beyond the budget measured from the image
+ * border. Require a regular run of identical labels so prose cannot grow a box.
+ */
+function expandRepeatedPanelLabels(regions, textLayout, options) {
+  const labels = textLayout?.labelCandidates ?? [];
+  if (!labels.length) return;
+  const limit = options.textExpansionPt ?? 24;
+  if (!(limit > 0)) return;
+  const blockers = textLayout?.blockers ?? [];
+  for (const region of regions) {
+    if (!region.caption || !region.sourceKinds?.includes("image") || !region.sourceKinds.includes("path")) continue;
+    for (const side of [-1, 1]) {
+      const groups = new Map();
+      for (const label of labels) {
+        const rect = label.rect;
+        if (label.isRotated || !label.text || label.text.length > 24 || rectHeight(rect) > 16) continue;
+        if (rect[1] < region.rect[1] - 4 || rect[3] > region.rect[3] + 4) continue;
+        const gap = side < 0 ? region.rect[0] - rect[2] : rect[0] - region.rect[2];
+        if (gap < -0.5 || gap > limit) continue;
+        if (blockersIntersectRect(rect, blockers)) continue;
+        if (region.captionRects?.some((captionRect) => rectsOverlap(rect, captionRect))) continue;
+        const key = `${label.text}:${Math.round(rect[side < 0 ? 0 : 2])}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(label);
+      }
+      for (const group of groups.values()) {
+        if (group.length < 2) continue;
+        group.sort((a, b) => a.rect[1] - b.rect[1]);
+        const firstGap = group[1].rect[1] - group[0].rect[3];
+        if (firstGap < 0) continue;
+        const regular = group.slice(1).every((label, index) => {
+          const previous = group[index];
+          const gap = label.rect[1] - previous.rect[3];
+          return Math.abs(gap - firstGap) <= Math.max(1.5, Math.abs(firstGap) * 0.1);
+        });
+        if (!regular) continue;
+        const corridor = side < 0
+          ? [group[0].rect[2], group[0].rect[1], region.rect[0], group[group.length - 1].rect[3]]
+          : [region.rect[2], group[0].rect[1], group[0].rect[0], group[group.length - 1].rect[3]];
+        if (blockersIntersectRect(corridor, blockers)) continue;
+        const owned = group.every((label) => regions.every((other) =>
+          other === region || rectGap(other.rect, label.rect) + 0.001 >= rectGap(region.rect, label.rect),
+        ));
+        if (!owned) continue;
+        for (const label of group) region.rect = unionRect(region.rect, label.rect);
+        if (!region.evidence.includes("repeated-panel-labels")) region.evidence.push("repeated-panel-labels");
+        break;
+      }
+    }
+  }
+}
+
 function mergePathPlacements(paths, pageRect, options, captions, textLayout) {
   const usable = [];
   let offPageDropped = 0;
@@ -488,11 +612,12 @@ function mergePathPlacements(paths, pageRect, options, captions, textLayout) {
   boxes = mergePanelGrids(boxes, pageRect, options, textLayout);
 
   const split = splitAtInteriorCaptions(boxes, captions ?? [], pageRect, tolerance, options);
+  const trimmedBoxes = trimCaptionBackdropTails(split.boxes, captions ?? [], pageRect, options);
 
   const unmatchedFrames = frames
-    .filter((frame) => !split.boxes.some((box) => gapWithin(box.rect, frame.rect, tolerance)))
+    .filter((frame) => !trimmedBoxes.some((box) => gapWithin(box.rect, frame.rect, tolerance)))
     .map((frame) => ({ ...frame, fullBleedFrame: true }));
-  const emitted = [...split.boxes, ...unmatchedFrames];
+  const emitted = [...trimmedBoxes, ...unmatchedFrames];
 
   return {
     placements: emitted.map((box) => ({
@@ -1637,6 +1762,308 @@ function mergeStackedUpperBands(
     }
   }
   return remainingUnabsorbed;
+}
+
+/**
+ * Recover a captioned subfigure grid when only its caption-nearest row linked.
+ * A complete three-panel row can also recover from its captioned center panel.
+ *
+ * The recovery is deliberately narrow. Every panel must carry a unique
+ * sequential `(a)`, `(b)`, ... label. The labelled panels must form a complete,
+ * equal-size, axis-aligned grid. The caption-bound row must already belong to
+ * the accepted region. A single-row recovery requires exactly `(a) (b) (c)`
+ * and only `(b)` as its anchor. These checks distinguish a multi-row figure
+ * from unrelated same-size graphics that happen to sit near each other.
+ *
+ * @param {Array<object>} merged Accepted regions, mutated in place.
+ * @param {Array<object>} unabsorbed Area-rejected entries, mutated in place.
+ * @param {Array<object>} evaluated Evaluated placement candidates.
+ * @param {Array<object>} captions Page captions.
+ * @param {object} textLayout Page text partition.
+ * @param {number[]} pageRect
+ * @param {object} options
+ * @returns {Set<number>} recovered placement indexes
+ */
+function recoverSequentialPanelGrids({
+  merged,
+  unabsorbed,
+  evaluated,
+  captions,
+  textLayout,
+  pageRect,
+  options,
+}) {
+  const recoveredIndexes = new Set();
+  if (!merged?.length || !evaluated?.length || !textLayout?.labelCandidates?.length) {
+    return recoveredIndexes;
+  }
+
+  const blockers = textLayout.blockers ?? [];
+  const captionOwners = new Map();
+  for (const region of merged) {
+    if (!region.caption) continue;
+    for (const index of region.placementIndexes ?? []) captionOwners.set(index, region);
+  }
+
+  const labelled = [];
+  const labelOwners = new Map();
+  const ambiguousLabels = new Set();
+  for (const candidate of evaluated) {
+    if (candidate.kind !== "form" && candidate.kind !== "image") continue;
+    if (!candidate.passesBasicFilter || candidate.fullBleedFrame || candidate.onlyThinRules) continue;
+    if (territoryOwnerIndex(candidate.rect, textLayout) >= 0) continue;
+    if (isInsideTableCaptionRegion(candidate.rect, textLayout, captions)) continue;
+    if (blockersIntersectRect(candidate.rect, blockers)) continue;
+
+    const label = nearestSequentialPanelLabel(candidate.rect, textLayout.labelCandidates);
+    if (!label) continue;
+    if (labelOwners.has(label.letter) && labelOwners.get(label.letter) !== candidate.index) {
+      ambiguousLabels.add(label.letter);
+    } else {
+      labelOwners.set(label.letter, candidate.index);
+    }
+    labelled.push({ candidate, label });
+  }
+  for (let i = labelled.length - 1; i >= 0; i--) {
+    if (ambiguousLabels.has(labelled[i].label.letter)) labelled.splice(i, 1);
+  }
+  if (labelled.length < 3) return recoveredIndexes;
+
+  for (const region of [...merged]) {
+    if (!region.caption) continue;
+    const cap = captions.find(
+      (item) =>
+        String(item.number) === String(region.captionNumber) ||
+        region.captionRects?.some(
+          (rect) => Math.abs(rect[0] - item.rect[0]) < 1 && Math.abs(rect[1] - item.rect[1]) < 1,
+        ),
+    );
+    if (!cap) continue;
+
+    const regionIndexes = new Set(region.placementIndexes ?? []);
+    const anchors = labelled.filter((item) => regionIndexes.has(item.candidate.index));
+
+    const captionBelow = region.rect[1] >= cap.rect[3] - options.maxCaptionOverlapPt;
+    const maxOverlap = Math.min(rectHeight(cap.rect), options.maxCaptionOverlapPt);
+    const allowed = labelled.filter(({ candidate }) => {
+      const owner = captionOwners.get(candidate.index);
+      if (owner && owner !== region) return false;
+      return captionBelow
+        ? candidate.rect[1] >= cap.rect[3] - maxOverlap
+        : candidate.rect[3] <= cap.rect[1] + maxOverlap;
+    });
+    const allowedIndexes = new Set(allowed.map((item) => item.candidate.index));
+    const seedAnchors = anchors.filter((item) => allowedIndexes.has(item.candidate.index));
+    if (!seedAnchors.length) continue;
+    const component = [];
+    const seen = new Set();
+    const queued = new Set();
+    const queue = seedAnchors.map((item) => {
+      queued.add(item.candidate.index);
+      return item;
+    });
+    for (let qi = 0; qi < queue.length; qi++) {
+      const item = queue[qi];
+      if (seen.has(item.candidate.index)) continue;
+      seen.add(item.candidate.index);
+      component.push(item);
+      for (const peer of allowed) {
+        if (seen.has(peer.candidate.index) || queued.has(peer.candidate.index)) continue;
+        if (
+          panelPeer(item.candidate.rect, peer.candidate.rect, options) &&
+          (!blockers.length || hasDirectSightValid(item.candidate.rect, peer.candidate.rect, blockers))
+        ) {
+          queued.add(peer.candidate.index);
+          queue.push(peer);
+        }
+      }
+    }
+    let grid = null;
+    let singleRow = false;
+    if (component.length >= 4 && seedAnchors.length >= 2) {
+      grid = sequentialPanelGrid(component, options);
+    } else if (
+      component.length === 3 &&
+      seedAnchors.length === 1 &&
+      seedAnchors[0].label.letter === "b"
+    ) {
+      // A single captioned center panel can anchor a complete `(a) (b) (c)`
+      // row. Keep this exception exact: three panels, center anchor, and the
+      // same size/alignment/gap/label/blocker checks as a multi-row grid.
+      grid = sequentialPanelGrid(component, options, { allowSingleRow: true });
+      singleRow = grid?.rows === 1 && grid.columns === 3;
+      if (!singleRow) grid = null;
+    }
+    if (!grid) continue;
+    // This rule recovers placement ownership, not painted extent. If the
+    // accepted anchor already contains every panel, there is no visual gap to
+    // fix; adding indexes would only change diagnostics.
+    if (component.every(({ candidate }) => rectContained(region.rect, candidate.rect))) continue;
+    const newItems = component.filter((item) => !regionIndexes.has(item.candidate.index));
+    if (!newItems.length) continue;
+
+    let gridRect = [...component[0].candidate.rect];
+    for (let i = 1; i < component.length; i++) {
+      gridRect = unionRect(gridRect, component[i].candidate.rect);
+    }
+    const combinedRect = unionRect(region.rect, gridRect);
+    const ratio = areaRatioOf(combinedRect, pageRect);
+    const aspect = rectWidth(combinedRect) / Math.max(1, rectHeight(combinedRect));
+    if (
+      ratio < options.minAreaRatio ||
+      ratio > options.maxAreaRatio ||
+      Math.min(rectWidth(combinedRect), rectHeight(combinedRect)) < options.minSidePt ||
+      aspect < options.minAspect ||
+      aspect > options.maxAspect ||
+      blockersIntersectRect(combinedRect, blockers)
+    ) {
+      continue;
+    }
+    const conflicts = merged.some(
+      (other) =>
+        other !== region &&
+        other.caption &&
+        (iou(other.rect, combinedRect) > 0.5 || coverageOf(other.rect, combinedRect) > 0.5),
+    );
+    if (conflicts) continue;
+
+    const absorbedRegions = merged.filter(
+      (other) =>
+        other !== region &&
+        !other.caption &&
+        (coverageOf(other.rect, combinedRect) >= 0.85 || iou(other.rect, combinedRect) >= 0.5),
+    );
+    const placementIndexes = new Set(region.placementIndexes ?? []);
+    const sourceKinds = new Set(region.sourceKinds ?? [region.kind]);
+    let placementCount = region.placementCount ?? placementIndexes.size;
+    for (const item of newItems) {
+      placementIndexes.add(item.candidate.index);
+      recoveredIndexes.add(item.candidate.index);
+      for (const kind of item.candidate.sourceKinds ?? [item.candidate.kind]) sourceKinds.add(kind);
+      placementCount += 1;
+    }
+    for (const absorbed of absorbedRegions) {
+      for (const index of absorbed.placementIndexes ?? []) placementIndexes.add(index);
+      for (const kind of absorbed.sourceKinds ?? [absorbed.kind]) sourceKinds.add(kind);
+      placementCount += absorbed.placementCount ?? 1;
+    }
+
+    region.rect = combinedRect;
+    region.placementIndexes = [...placementIndexes];
+    region.placementCount = placementCount;
+    region.sourceKinds = [...sourceKinds];
+    region.kind = region.sourceKinds.length > 1 ? "multi" : region.sourceKinds[0];
+    region.evidence = [
+      ...new Set([
+        ...(region.evidence ?? []),
+        singleRow ? "sequential-panel-row" : "sequential-panel-grid",
+        `panel-grid:${grid.rows}x${grid.columns}`,
+      ]),
+    ];
+    for (const absorbed of absorbedRegions) {
+      merged.splice(merged.indexOf(absorbed), 1);
+    }
+  }
+
+  if (recoveredIndexes.size > 0 && Array.isArray(unabsorbed)) {
+    for (let i = unabsorbed.length - 1; i >= 0; i--) {
+      if (recoveredIndexes.has(unabsorbed[i]?.candidate?.index)) unabsorbed.splice(i, 1);
+    }
+  }
+  return recoveredIndexes;
+}
+
+function rectContained(outer, inner, tolerance = 0.01) {
+  return (
+    outer[0] <= inner[0] + tolerance &&
+    outer[1] <= inner[1] + tolerance &&
+    outer[2] >= inner[2] - tolerance &&
+    outer[3] >= inner[3] - tolerance
+  );
+}
+
+/** Find a short sequential subfigure label beside one panel. */
+function nearestSequentialPanelLabel(rect, labelCandidates) {
+  let bestBelow = null;
+  let bestAbove = null;
+  let belowDistance = Infinity;
+  let aboveDistance = Infinity;
+  for (const candidate of labelCandidates) {
+    const match = /^\(([a-z])\)/i.exec(candidate?.text ?? "");
+    if (!match || candidate.isRotated) continue;
+    const labelRect = candidate.rect;
+    const overlapX = Math.min(rect[2], labelRect[2]) - Math.max(rect[0], labelRect[0]);
+    if (overlapX < 0.35 * Math.min(rectWidth(rect), rectWidth(labelRect))) continue;
+    const belowGap = rect[1] - labelRect[3];
+    const aboveGap = labelRect[1] - rect[3];
+    if (belowGap >= -4 && belowGap <= 18 && belowGap < belowDistance) {
+      belowDistance = belowGap;
+      bestBelow = { letter: match[1].toLowerCase(), rect: labelRect };
+    }
+    if (aboveGap >= -4 && aboveGap <= 18 && aboveGap < aboveDistance) {
+      aboveDistance = aboveGap;
+      bestAbove = { letter: match[1].toLowerCase(), rect: labelRect };
+    }
+  }
+  // A label below a panel belongs to that panel. A label above it normally
+  // belongs to the next panel in the row above, so below wins when both fit.
+  return bestBelow ?? bestAbove;
+}
+
+/** Validate a complete row-major `(a)`, `(b)`, ... panel grid. */
+function sequentialPanelGrid(items, options, { allowSingleRow = false } = {}) {
+  const sorted = [...items].sort((a, b) => {
+    const dy = b.candidate.rect[1] - a.candidate.rect[1];
+    return Math.abs(dy) > 2 ? dy : a.candidate.rect[0] - b.candidate.rect[0];
+  });
+  const rows = [];
+  const heightTolerance = Math.max(2, rectHeight(sorted[0].candidate.rect) * options.panelSizeToleranceRatio);
+  for (const item of sorted) {
+    const row = rows.at(-1);
+    if (row && Math.abs(row.bottom - item.candidate.rect[1]) <= heightTolerance) {
+      row.items.push(item);
+    } else {
+      rows.push({ bottom: item.candidate.rect[1], items: [item] });
+    }
+  }
+  if (rows.length < 2 && !(allowSingleRow && rows.length === 1 && items.length === 3)) return null;
+  const columns = rows[0].items.length;
+  if (columns < 2 || rows.some((row) => row.items.length !== columns)) return null;
+  if (rows.length * columns !== items.length) return null;
+
+  const widthTolerance = Math.max(2, rectWidth(sorted[0].candidate.rect) * options.panelSizeToleranceRatio);
+  const horizontalGaps = [];
+  const verticalGaps = [];
+  for (let ri = 0; ri < rows.length; ri++) {
+    const row = rows[ri].items.sort((a, b) => a.candidate.rect[0] - b.candidate.rect[0]);
+    for (let ci = 0; ci < columns; ci++) {
+      if (ri > 0 && Math.abs(row[ci].candidate.rect[0] - rows[0].items[ci].candidate.rect[0]) > widthTolerance) {
+        return null;
+      }
+      if (ci > 0) {
+        horizontalGaps.push(row[ci].candidate.rect[0] - row[ci - 1].candidate.rect[2]);
+      }
+    }
+    if (ri > 0) {
+      verticalGaps.push(rows[ri - 1].bottom - row[0].candidate.rect[3]);
+    }
+  }
+  if (!regularGridGaps(horizontalGaps)) return null;
+  if (rows.length > 1 && !regularGridGaps(verticalGaps)) return null;
+
+  const ordered = rows.flatMap((row) => row.items);
+  for (let i = 0; i < ordered.length; i++) {
+    if (ordered[i].label.letter !== String.fromCharCode(97 + i)) return null;
+  }
+  return { rows: rows.length, columns };
+}
+
+function regularGridGaps(gaps) {
+  if (!gaps.length) return false;
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const tolerance = Math.max(2, Math.abs(median) * 0.25);
+  return sorted.every((gap) => Math.abs(gap - median) <= tolerance);
 }
 
 /**

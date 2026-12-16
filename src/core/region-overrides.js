@@ -17,7 +17,7 @@ export const PERSISTENT_SCHEMA_VERSION = 1;
  * invalidate previously cached auto-detected bounding boxes while preserving
  * manual user overrides. Never couple to the add-on UI version.
  */
-export const DETECTOR_CACHE_REVISION = 1;
+export const DETECTOR_CACHE_REVISION = 2;
 
 let overrideCounter = 0;
 

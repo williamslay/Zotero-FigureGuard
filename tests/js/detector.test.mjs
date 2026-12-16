@@ -15,6 +15,9 @@ function image(rect, extra = {}) {
 function path(rect, extra = {}) {
   return { kind: "path", rect, depth: 0, opIndex: 0, ...extra };
 }
+function rectContainedForTest(outer, inner) {
+  return outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3];
+}
 /** Caption placed `gap` points below `figureBottom`. */
 function captionBelow(number, figureRect, gap = 8, widthOverride = null) {
   const width = widthOverride ?? 150;
@@ -1479,6 +1482,382 @@ describe("detector: Zotero-aligned edge, table-guard, substrate, and mixed-image
     );
     assert.ok(twoStacked.regions[0].rect[1] > capTop.rect[3]);
     assert.ok(twoStacked.regions[1].rect[3] < capTop.rect[1]);
+  });
+
+  it("recovers a complete sequential panel grid above the caption-bound row", () => {
+    const panels = [];
+    const textItems = [];
+    const xs = [80, 200, 320];
+    const bottoms = [600, 470, 340];
+    let letter = 0;
+    for (const bottom of bottoms) {
+      for (const x of xs) {
+        panels.push(form([x, bottom, x + 100, bottom + 80]));
+        const label = String.fromCharCode(97 + letter++);
+        textItems.push({ str: `(${label}) Panel`, rect: [x + 5, bottom - 14, x + 95, bottom - 4] });
+      }
+    }
+    // A companion path cluster inside the upper rows must be absorbed into the
+    // captioned grid rather than remain a standalone region.
+    panels.push(path([90, 520, 410, 670]));
+    const cap = { number: "5", label: "Figure 5:", text: "Figure 5: Panels.", rect: [80, 310, 420, 320] };
+    const result = detectFigureRegions({ placements: panels, captions: [cap], textItems, pageRect: PAGE });
+
+    assert.equal(result.regions.length, 1);
+    assert.equal(result.regions[0].captionNumber, "5");
+    assert.equal(result.regions[0].placementCount, 10);
+    assert.ok(result.regions[0].evidence.includes("sequential-panel-grid"));
+    assert.ok(result.regions[0].evidence.includes("panel-grid:3x3"));
+    assert.ok(result.regions[0].sourceKinds.includes("path"));
+    for (const panel of panels.slice(0, -1)) {
+      assert.ok(
+        result.regions[0].rect[0] <= panel.rect[0] &&
+          result.regions[0].rect[1] <= panel.rect[1] &&
+          result.regions[0].rect[2] >= panel.rect[2] &&
+          result.regions[0].rect[3] >= panel.rect[3],
+      );
+    }
+    assert.equal(result.rejected.filter((entry) => entry.reason === "no-figure-evidence").length, 0);
+  });
+
+  it("recovers a sequential 1x3 panel row from its captioned center panel", () => {
+    const panels = [
+      form([45.828, 304.314, 175.9536, 378.7419], { opIndex: 863 }),
+      form([177.933, 304.314, 308.0586, 378.7419], { opIndex: 1254 }),
+      form([310.038, 304.314, 440.1636, 378.7419], { opIndex: 1571 }),
+    ];
+    const textItems = [
+      { str: "(a)", transform: [1, 0, 0, 1, 45.559, 290.665], width: 9.776783, height: 8.9664 },
+      { str: "(b)", transform: [1, 0, 0, 1, 177.664, 290.665], width: 10.6, height: 8.9664 },
+      { str: "(c)", transform: [1, 0, 0, 1, 309.769, 290.665], width: 10.8, height: 8.9664 },
+    ];
+    const cap = {
+      number: "12",
+      label: "Fig. 12.",
+      text: "Fig. 12. Memory Usage and Write Stalls",
+      rect: [168.929, 268.747, 317.0718608, 277.7134],
+    };
+    const result = detectFigureRegions({ placements: panels, captions: [cap], textItems, pageRect: PAGE });
+    const region = result.regions.find((item) => item.captionNumber === "12");
+
+    assert.ok(region);
+    assert.equal(region.placementCount, 3);
+    assert.deepEqual([...region.placementIndexes].sort(), [0, 1, 2]);
+    assert.ok(region.evidence.includes("sequential-panel-row"));
+    assert.ok(region.evidence.includes("panel-grid:1x3"));
+    for (const panel of panels) {
+      assert.ok(rectContainedForTest(region.rect, panel.rect));
+    }
+    assert.equal(result.rejected.filter((entry) => entry.reason === "no-figure-evidence").length, 0);
+  });
+
+  it("does not recover a 1x3 row with a broken label sequence", () => {
+    const panels = [
+      form([45.828, 304.314, 175.9536, 378.7419]),
+      form([177.933, 304.314, 308.0586, 378.7419]),
+      form([310.038, 304.314, 440.1636, 378.7419]),
+    ];
+    const textItems = [
+      { str: "(a)", transform: [1, 0, 0, 1, 45.559, 290.665], width: 9.776783, height: 8.9664 },
+      { str: "(b)", transform: [1, 0, 0, 1, 177.664, 290.665], width: 10.6, height: 8.9664 },
+      { str: "(d)", transform: [1, 0, 0, 1, 309.769, 290.665], width: 10.8, height: 8.9664 },
+    ];
+    const cap = {
+      number: "12",
+      label: "Fig. 12.",
+      text: "Fig. 12. Memory Usage and Write Stalls",
+      rect: [168.929, 268.747, 317.0718608, 277.7134],
+    };
+    const result = detectFigureRegions({ placements: panels, captions: [cap], textItems, pageRect: PAGE });
+    const region = result.regions.find((item) => item.captionNumber === "12");
+
+    assert.ok(region);
+    assert.equal(region.placementCount, 1);
+    assert.ok(!region.evidence.includes("sequential-panel-row"));
+  });
+
+  it("does not recover a 1x3 row when an end panel is the caption anchor", () => {
+    const panels = [
+      form([45.828, 304.314, 175.9536, 378.7419]),
+      form([177.933, 304.314, 308.0586, 378.7419]),
+      form([310.038, 304.314, 440.1636, 378.7419]),
+    ];
+    const textItems = [
+      { str: "(a)", transform: [1, 0, 0, 1, 45.559, 290.665], width: 9.776783, height: 8.9664 },
+      { str: "(b)", transform: [1, 0, 0, 1, 177.664, 290.665], width: 10.6, height: 8.9664 },
+      { str: "(c)", transform: [1, 0, 0, 1, 309.769, 290.665], width: 10.8, height: 8.9664 },
+    ];
+    const cap = {
+      number: "12",
+      label: "Fig. 12.",
+      text: "Fig. 12. Memory Usage and Write Stalls",
+      rect: [45.828, 268.747, 175.9536, 277.7134],
+    };
+    const result = detectFigureRegions({ placements: panels, captions: [cap], textItems, pageRect: PAGE });
+    const region = result.regions.find((item) => item.captionNumber === "12");
+
+    assert.ok(region);
+    assert.equal(region.placementCount, 1);
+    assert.ok(!region.evidence.includes("sequential-panel-row"));
+  });
+
+  it("does not recover a 1x3 row across a prose blocker", () => {
+    const panels = [
+      form([45.828, 304.314, 175.828, 378.7419]),
+      form([195.828, 304.314, 325.828, 378.7419]),
+      form([345.828, 304.314, 475.828, 378.7419]),
+    ];
+    const textItems = [
+      { str: "(a)", transform: [1, 0, 0, 1, 45.559, 290.665], width: 9.776783, height: 8.9664 },
+      { str: "(b)", transform: [1, 0, 0, 1, 195.559, 290.665], width: 10.6, height: 8.9664 },
+      { str: "(c)", transform: [1, 0, 0, 1, 345.559, 290.665], width: 10.8, height: 8.9664 },
+      {
+        str: "This body prose blocks the panel gap.",
+        transform: [10, 0, 0, 10, 328, 330],
+        width: 16,
+        height: 8,
+      },
+    ];
+    const cap = {
+      number: "12",
+      label: "Fig. 12.",
+      text: "Fig. 12. Memory Usage and Write Stalls",
+      rect: [195.828, 268.747, 343.9708608, 277.7134],
+    };
+    const result = detectFigureRegions({ placements: panels, captions: [cap], textItems, pageRect: PAGE });
+    const region = result.regions.find((item) => item.captionNumber === "12");
+
+    assert.ok(region);
+    assert.equal(region.placementCount, 1);
+    assert.ok(!region.evidence.includes("sequential-panel-row"));
+  });
+
+  it("does not change placement ownership when the anchor already contains the grid", () => {
+    const panels = [
+      form([54, 651.6569977, 290.87709695, 720.00049435], { opIndex: 8 }),
+      form([321.1190033, 651.6569977, 557.9961002499999, 718.3269866375], { opIndex: 1089 }),
+      form([54, 572.6580048, 290.87709695, 641.00150145], { opIndex: 2199 }),
+      form([321.1190033, 572.6580048, 557.9961002499999, 639.3279937374999], { opIndex: 3251 }),
+    ];
+    const companions = [
+      path([54, 572.6580048, 290.87709695, 720.00049435], { opIndex: 15 }),
+      path([321.1190033, 572.6580048, 557.9961002499999, 718.3269866375], { opIndex: 1096 }),
+    ];
+    const textItems = [
+      { str: "(a)", transform: [1, 0, 0, 1, 126.143, 643.149], width: 10.077784, height: 8.966 },
+      { str: "(b)", transform: [1, 0, 0, 1, 393.15, 643.149], width: 10.615744, height: 8.966 },
+      { str: "(c)", transform: [1, 0, 0, 1, 124.954, 564.15], width: 9.584653, height: 8.966 },
+      { str: "(d)", transform: [1, 0, 0, 1, 391.76, 564.15], width: 10.526084, height: 8.966 },
+    ];
+    const cap = {
+      number: "7",
+      label: "Figure 7.",
+      text: "Figure 7. Latency of YCSB workloads.",
+      rect: [79.07099999999997, 540.539, 532.9443889999997, 550.502],
+    };
+    const result = detectFigureRegions({
+      placements: [...panels, ...companions],
+      captions: [cap],
+      textItems,
+      pageRect: PAGE,
+    });
+    const region = result.regions.find((item) => item.captionNumber === "7");
+
+    assert.ok(region);
+    assert.equal(region.placementCount, 4);
+    assert.ok(!region.evidence.includes("sequential-panel-grid"));
+    assert.ok(!region.evidence.includes("panel-grid:2x2"));
+    assert.deepEqual(region.rect, [54, 564.15, 557.9961002499999, 720.00049435]);
+  });
+
+  it("does not recover a panel grid without a complete sequential label run", () => {
+    const panels = [];
+    const textItems = [];
+    const xs = [80, 200, 320];
+    const bottoms = [600, 450, 300];
+    const labels = ["a", "c", "e", "b", "d", "f"];
+    let index = 0;
+    for (const bottom of bottoms) {
+      for (const x of xs) {
+        panels.push(form([x, bottom, x + 100, bottom + 80]));
+        textItems.push({
+          str: `(${labels[index++]}) Panel`,
+          rect: [x + 5, bottom - 14, x + 95, bottom - 4],
+        });
+      }
+    }
+    const cap = { number: "5", label: "Figure 5:", text: "Figure 5: Panels.", rect: [80, 270, 420, 280] };
+    const result = detectFigureRegions({ placements: panels, captions: [cap], textItems, pageRect: PAGE });
+
+    assert.equal(result.regions.length, 1);
+    assert.equal(result.regions[0].placementCount, 3);
+    assert.ok(!result.regions[0].evidence.includes("sequential-panel-grid"));
+    assert.equal(result.rejected.filter((entry) => entry.reason === "no-figure-evidence").length, 6);
+  });
+
+  it("does not apply the single-anchor exception to a multi-row grid", () => {
+    const panels = [
+      form([80, 420, 180, 500]),
+      form([200, 420, 300, 500]),
+      form([80, 300, 180, 380]),
+      form([200, 300, 300, 380]),
+    ];
+    const textItems = [
+      { str: "(a) Panel", rect: [85, 406, 175, 416] },
+      { str: "(b) Panel", rect: [205, 406, 295, 416] },
+      { str: "(c) Panel", rect: [85, 286, 175, 296] },
+      { str: "(d) Panel", rect: [205, 286, 295, 296] },
+    ];
+    const cap = { number: "5", label: "Figure 5:", text: "Figure 5: Panels.", rect: [75, 270, 185, 280] };
+    const result = detectFigureRegions({ placements: panels, captions: [cap], textItems, pageRect: PAGE });
+
+    assert.equal(result.regions.length, 1);
+    assert.equal(result.regions[0].placementCount, 1);
+    assert.ok(!result.regions[0].evidence.includes("sequential-panel-grid"));
+    assert.ok(!result.regions[0].evidence.includes("sequential-panel-row"));
+  });
+
+  it("does not recover an incomplete or misaligned panel grid", () => {
+    const panels = [
+      form([80, 420, 180, 500]),
+      form([280, 420, 380, 500]),
+      form([80, 300, 180, 380]),
+      form([200, 300, 300, 380]),
+    ];
+    const textItems = [
+      { str: "(a) Panel", rect: [85, 406, 175, 416] },
+      { str: "(b) Panel", rect: [285, 406, 375, 416] },
+      { str: "(c) Panel", rect: [85, 286, 175, 296] },
+      { str: "(d) Panel", rect: [205, 286, 295, 296] },
+    ];
+    const cap = { number: "5", label: "Figure 5:", text: "Figure 5: Panels.", rect: [80, 270, 380, 280] };
+    const result = detectFigureRegions({ placements: panels, captions: [cap], textItems, pageRect: PAGE });
+
+    assert.equal(result.regions.length, 1);
+    assert.equal(result.regions[0].placementCount, 2);
+    assert.ok(!result.regions[0].evidence.includes("sequential-panel-grid"));
+  });
+
+  it("does not recover a sequential panel grid across a prose blocker", () => {
+    const panels = [
+      form([80, 420, 180, 500]),
+      form([200, 420, 300, 500]),
+      form([80, 300, 180, 380]),
+      form([200, 300, 300, 380]),
+    ];
+    const textItems = [
+      { str: "(a) Panel", rect: [85, 406, 175, 416] },
+      { str: "(b) Panel", rect: [205, 406, 295, 416] },
+      { str: "(c) Panel", rect: [85, 286, 175, 296] },
+      { str: "(d) Panel", rect: [205, 286, 295, 296] },
+      {
+        str: "This body prose sentence separates the two panel rows.",
+        transform: [10, 0, 0, 10, 80, 390],
+        width: 220,
+        height: 10,
+      },
+    ];
+    const cap = { number: "5", label: "Figure 5:", text: "Figure 5: Panels.", rect: [80, 270, 300, 280] };
+    const result = detectFigureRegions({ placements: panels, captions: [cap], textItems, pageRect: PAGE });
+
+    assert.equal(result.regions.length, 1);
+    assert.equal(result.regions[0].placementCount, 2);
+    assert.ok(!result.regions[0].evidence.includes("sequential-panel-grid"));
+  });
+
+  it("recovers repeated row labels beside a mixed image/vector figure", () => {
+    const graphic = image([363.66, 620, 545, 720]);
+    const vector = path([380, 650, 400, 690]);
+    const textItems = [700, 678, 656, 634].map((baseline) => ({
+      str: "RowTable",
+      transform: [8, 0, 0, 8, 334, baseline],
+      width: 23,
+      height: 8,
+    }));
+    const cap = { number: "9", label: "Figure 9:", text: "Figure 9: grid.", rect: [318, 600, 558, 610] };
+    const result = detectFigureRegions({ placements: [graphic, vector], captions: [cap], textItems, pageRect: PAGE });
+
+    assert.equal(result.regions.length, 1);
+    assert.ok(result.regions[0].rect[0] <= 334);
+    assert.ok(result.regions[0].evidence.includes("repeated-panel-labels"));
+    assert.deepEqual(result.regions[0].sourceKinds.sort(), ["image", "path"]);
+  });
+
+  it("does not recover repeated row labels across a prose blocker", () => {
+    const graphic = image([363.66, 620, 545, 720]);
+    const vector = path([380, 650, 400, 690]);
+    const textItems = [700, 678, 656, 634].map((baseline) => ({
+      str: "RowTable",
+      transform: [8, 0, 0, 8, 334, baseline],
+      width: 23,
+      height: 8,
+    }));
+    textItems.push({
+      str: "Body prose between the row labels and the figure.",
+      transform: [8, 0, 0, 8, 358, 660],
+      width: 180,
+      height: 8,
+    });
+    const cap = { number: "9", label: "Figure 9:", text: "Figure 9: grid.", rect: [318, 600, 558, 610] };
+    const result = detectFigureRegions({ placements: [graphic, vector], captions: [cap], textItems, pageRect: PAGE });
+
+    assert.equal(result.regions.length, 1);
+    assert.ok(!result.regions[0].evidence.includes("repeated-panel-labels"));
+  });
+
+  it("trims only a duplicated path backdrop tail that enters its caption", () => {
+    const backdrop = [60, 583, 280, 734];
+    const cap = { number: "11", label: "Figure 11:", text: "Figure 11: plot.", rect: [54, 580.6, 295, 590.6] };
+    const result = detectFigureRegions({
+      placements: [
+        path(backdrop, { opIndex: 1 }),
+        path(backdrop, { opIndex: 2 }),
+        path([70, 598, 270, 720], { opIndex: 3 }),
+        path([80, 610, 260, 700], { opIndex: 4 }),
+      ],
+      captions: [cap],
+      pageRect: PAGE,
+    });
+
+    assert.equal(result.regions.length, 1);
+    assert.equal(result.regions[0].rect[0], 60);
+    assert.equal(result.regions[0].rect[3], 734);
+    assert.ok(result.regions[0].rect[1] >= 598);
+  });
+
+  it("keeps a path backdrop tail without duplicate bbox evidence", () => {
+    const backdrop = [60, 583, 280, 734];
+    const cap = { number: "11", label: "Figure 11:", text: "Figure 11: plot.", rect: [54, 580.6, 295, 590.6] };
+    const result = detectFigureRegions({
+      placements: [
+        path(backdrop, { opIndex: 1 }),
+        path([70, 598, 270, 720], { opIndex: 3 }),
+        path([80, 610, 260, 700], { opIndex: 4 }),
+      ],
+      captions: [cap],
+      pageRect: PAGE,
+    });
+
+    assert.equal(result.regions.length, 1);
+    assert.equal(result.regions[0].rect[1], 583);
+  });
+
+  it("keeps a duplicated backdrop when visible artwork enters the caption", () => {
+    const backdrop = [60, 583, 280, 734];
+    const cap = { number: "11", label: "Figure 11:", text: "Figure 11: plot.", rect: [54, 580.6, 295, 590.6] };
+    const result = detectFigureRegions({
+      placements: [
+        path(backdrop, { opIndex: 1 }),
+        path(backdrop, { opIndex: 2 }),
+        path([70, 585, 270, 720], { opIndex: 3 }),
+        path([80, 610, 260, 700], { opIndex: 4 }),
+      ],
+      captions: [cap],
+      pageRect: PAGE,
+    });
+
+    assert.equal(result.regions.length, 1);
+    assert.equal(result.regions[0].rect[1], 583);
   });
 
   it("reports Stage C diagnostics categories cleanly across outcomes", () => {

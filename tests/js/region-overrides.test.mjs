@@ -20,7 +20,7 @@ import {
 describe("region-overrides: validation and serialization", () => {
   it("exposes independent schema and detector cache revision numbers", () => {
     assert.equal(PERSISTENT_SCHEMA_VERSION, 1);
-    assert.equal(DETECTOR_CACHE_REVISION, 1);
+    assert.equal(DETECTOR_CACHE_REVISION, 2);
   });
 
   it("validates finite positive-area bounding boxes and rejects invalid inputs", () => {

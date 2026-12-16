@@ -130,6 +130,45 @@ describe("captions: horizontal gap segmentation", () => {
       ["9", "10"],
     );
   });
+  it("splits a smaller caption from body text across a narrow central gutter", () => {
+    const runs = [
+      item("sible paths with different topologies are searched as initial", 42.121, 360.614, 9.9626, 251.038),
+      item("Fig. 2.", 305.136, 361.614, 7.9701, 20.597),
+      item("Comparison with the existing tracking pipeline.", 335.198, 361.614, 7.9701, 151.759),
+    ];
+    const lines = collectTextLines(runs);
+    assert.equal(lines.length, 2);
+    assert.equal(lines[0].text, "Fig. 2. Comparison with the existing tracking pipeline.");
+    assert.equal(lines[1].text, runs[0].str);
+    const captions = collectCaptions(lines);
+    assert.deepEqual(captions.map((caption) => caption.number), ["2"]);
+    assert.ok(Math.abs(captions[0].rect[0] - 305.136) < 1e-9);
+  });
+
+  it("keeps narrow-gutter body rows intact without font and baseline evidence", () => {
+    const body = item("Body text that continues to the column margin", 42.121, 360.614, 9.9626, 251.038);
+    const caption = item("Fig. 2. Comparison with the existing pipeline.", 305.136, 361.614, 7.9701, 181.821);
+    const variants = [
+      [body, { ...caption, height: 9.9626, transform: [9.9626, 0, 0, 9.9626, 305.136, 361.614] }],
+      [body, { ...caption, transform: [7.9701, 0, 0, 7.9701, 305.136, 360.614] }],
+      [body, { ...caption, width: 100 }],
+    ];
+    for (const runs of variants) {
+      assert.equal(collectTextLines(runs).length, 1);
+    }
+  });
+
+  it("keeps body subfigure references intact at a narrow caption gutter", () => {
+    const body = item("Body text that continues to the column margin", 42.121, 360.614, 9.9626, 251.038);
+    for (const text of [
+      "Fig. 2. shows the next processing stage",
+      "Fig. 2. For larger inputs, the search continues",
+      "Fig. 2. (f1) Results for the selected input",
+    ]) {
+      const caption = item(text, 305.136, 361.614, 7.9701, 181.821);
+      assert.equal(collectTextLines([body, caption]).length, 1);
+    }
+  });
 });
 
 describe("captions: figure labels", () => {
@@ -150,6 +189,29 @@ describe("captions: figure labels", () => {
       assert.equal(captions[0].number, number);
     });
   }
+
+  it("accepts a strict caption with a single-letter panel marker and title", () => {
+    const lines = collectTextLines([
+      item("Fig. 20.", 42.12, 461.856, 7.9701, 25.005),
+      item("(a) Training and validation loss curves.", 76.589, 461.856, 7.9701, 200),
+    ]);
+    const captions = collectCaptions(lines);
+    assert.deepEqual(captions.map((caption) => caption.number), ["20"]);
+    assert.equal(captions[0].label, "Fig. 20.");
+    assert.ok(captions[0].text.startsWith("Fig. 20. (a) Training"));
+  });
+
+  it("keeps panel-shaped prose and multi-token subfigure references rejected", () => {
+    for (const text of [
+      "Fig. 20. (a) shows the selected rollout",
+      "Fig. 20. (a) For larger inputs, the search continues",
+      "Fig. 20. (f1) Results for the selected input",
+      "Fig. 20. (a1) Results for the selected input",
+      "Figure 20 (a) Training and validation loss curves.",
+    ]) {
+      assert.equal(collectCaptions([{ text, rect: [42, 461, 556, 470], fontSize: 7.9701 }]).length, 0, text);
+    }
+  });
 
   it("reconstructs PDF.js split punctuation runs like Fig + . + 8 + :", () => {
     const runs = [
