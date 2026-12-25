@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.zotero.org"><img alt="Zotero 7-10" src="https://img.shields.io/badge/Zotero-7--10-orange?style=flat-square&logo=zotero&logoColor=CC2936"></a>
+  <a href="https://www.zotero.org"><img alt="Zotero 7-11" src="https://img.shields.io/badge/Zotero-7--11-orange?style=flat-square&logo=zotero&logoColor=CC2936"></a>
   <a href="https://github.com/williamslay/Zotero-FigureGuard/releases"><img alt="Latest Release" src="https://img.shields.io/github/v/release/williamslay/Zotero-FigureGuard?style=flat-square"></a>
   <a href="https://github.com/williamslay/Zotero-FigureGuard/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/williamslay/Zotero-FigureGuard/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green?style=flat-square"></a>
@@ -114,7 +114,7 @@ Zotero 原生深色主题会把整页 PDF 无差别反色与重映射：正文�
 
 如果你需要接入其他识别方案，欢迎在 [GitHub Issues](https://github.com/williamslay/Zotero-FigureGuard/issues) 说明使用场景。我们可以根据需求开放可选的检测接口，让有需要的用户自行接入，同时保持默认安装轻量。当前尚未提供此接口。
 
-- **Zotero 兼容性**：面向 **Zotero 7–10**（`figure-guard@zotero.org`），当前真机主要验证环境为 **Zotero 10.0.8 / Windows**。
+- **Zotero 兼容性**：当前正式版支持 **Zotero 7–10**（`figure-guard@zotero.org`）。尚未发布的开发版已将兼容上限提高到 **Zotero 11**，并通过真机验证。
 - **核心适用场景（科研论文 · 有图注为主）**：当前识别算法主要针对**带有规范图注的学术科研论文**（`Figure N` / `Fig. N` 英文图注或 PDF `/Figure` 结构标签，单栏/双栏排版）调校，以图注作为主锚点聚类还原图表区域。
 - **主动过滤范围**：没有图注的页面、无图注独立图片（如幻灯片、海报、纯装饰配图或无名截图），以及**表格与算法块**（`Table` / `Algorithm`）会被主动跳过或拒绝，从而避免正文段落、规则线与表格底纹被误识别。
 

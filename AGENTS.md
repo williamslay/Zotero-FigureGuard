@@ -1,6 +1,6 @@
 # Zotero Figure Guard — Agent Guide
 
-Zotero Figure Guard is a PDF reader extension for Zotero 7–10. Under Zotero's dark theme, the built-in PDF reader inverts the entire page, turning colored figures into washed-out or inverted silhouettes. This extension automatically detects figure regions on each page and restores original PDF colors inside those regions only, leaving body text and margins dark. It never modifies PDF files, does not rely on Reading Mode, and preserves Zotero's layout.
+Zotero Figure Guard is a PDF reader extension for Zotero 7–11. Under Zotero's dark theme, the built-in PDF reader inverts the entire page, turning colored figures into washed-out or inverted silhouettes. This extension automatically detects figure regions on each page and restores original PDF colors inside those regions only, leaving body text and margins dark. It never modifies PDF files, does not rely on Reading Mode, and preserves Zotero's layout.
 
 This document is the engineering contract for AI coding agents and maintainers working in this repository. Open issues are tracked in [docs/KNOWN_ISSUES.md](./docs/KNOWN_ISSUES.md), release procedures in [docs/RELEASING.md](./docs/RELEASING.md), and contributor build/test instructions in [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md).
 

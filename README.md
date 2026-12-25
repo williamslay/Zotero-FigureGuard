@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.zotero.org"><img alt="Zotero 7-10" src="https://img.shields.io/badge/Zotero-7--10-orange?style=flat-square&logo=zotero&logoColor=CC2936"></a>
+  <a href="https://www.zotero.org"><img alt="Zotero 7-11" src="https://img.shields.io/badge/Zotero-7--11-orange?style=flat-square&logo=zotero&logoColor=CC2936"></a>
   <a href="https://github.com/williamslay/Zotero-FigureGuard/releases"><img alt="Latest Release" src="https://img.shields.io/github/v/release/williamslay/Zotero-FigureGuard?style=flat-square"></a>
   <a href="https://github.com/williamslay/Zotero-FigureGuard/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/williamslay/Zotero-FigureGuard/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green?style=flat-square"></a>
@@ -114,7 +114,7 @@ When automatic detection slightly crops a label, misses an uncaptioned graphic, 
 
 If you need to integrate another detector, describe your use case in [GitHub Issues](https://github.com/williamslay/Zotero-FigureGuard/issues). Based on demand, we can expose an optional detection interface for users who need it while keeping the default installation lightweight. This interface is not available yet.
 
-- **Zotero compatibility**: Built for **Zotero 7–10** (`figure-guard@zotero.org`); primary real-device testing is performed on **Zotero 10.0.8 / Windows**.
+- **Zotero compatibility**: The latest release supports **Zotero 7–10** (`figure-guard@zotero.org`). The unreleased development build raises the compatibility limit to **Zotero 11**, where it has been tested manually.
 - **Primary target (academic papers, caption-driven)**: The detection algorithm is designed specifically for **scholarly research papers with explicit figure captions** (`Figure N` / `Fig. N` or PDF `/Figure` structure tags) in single-column and two-column layouts.
 - **Intentional exclusions**: Pages without figure captions, uncaptioned standalone graphics (such as slides, posters, decorative illustrations, or uncaptioned screenshots), and **tables or algorithms** (`Table` / `Algorithm`) are intentionally skipped or rejected to prevent false positives on body prose and table layouts.
 
