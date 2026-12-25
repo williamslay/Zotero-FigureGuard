@@ -110,6 +110,10 @@ When automatic detection slightly crops a label, misses an uncaptioned graphic, 
 
 ## Compatibility & Scope
 
+**Why rule-based detection?** Figure Guard restores original colors in selected areas of Zotero’s dark reader. It does not try to detect every image. The current version locates figures using PDF captions, drawing instructions, and page layout. It does not bundle a detection model or an inference runtime. This keeps the installation small and limits the extra work during scrolling and page turns. If detection misses a figure or gets its bounds wrong, you can add or adjust the region from the right-click menu.
+
+If you need to integrate another detector, describe your use case in [GitHub Issues](https://github.com/williamslay/Zotero-FigureGuard/issues). Based on demand, we can expose an optional detection interface for users who need it while keeping the default installation lightweight. This interface is not available yet.
+
 - **Zotero compatibility**: Built for **Zotero 7–10** (`figure-guard@zotero.org`); primary real-device testing is performed on **Zotero 10.0.8 / Windows**.
 - **Primary target (academic papers, caption-driven)**: The detection algorithm is designed specifically for **scholarly research papers with explicit figure captions** (`Figure N` / `Fig. N` or PDF `/Figure` structure tags) in single-column and two-column layouts.
 - **Intentional exclusions**: Pages without figure captions, uncaptioned standalone graphics (such as slides, posters, decorative illustrations, or uncaptioned screenshots), and **tables or algorithms** (`Table` / `Algorithm`) are intentionally skipped or rejected to prevent false positives on body prose and table layouts.
